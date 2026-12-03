@@ -156,6 +156,13 @@ class PerfdatagraphsController extends CompatController
             'type',
             ...self::SEARCH_PRESERVED_PARAMS
         ]);
+        // The SearchControls compatibility layer updates the filter and
+        // redirect URL on submit. Redirect explicitly because newer IPL Forms
+        // emit ON_SUBMIT instead of the deprecated ON_SUCCESS event.
+        if ($searchBar->hasBeenSent()) {
+            $this->getResponse()->redirectAndExit($searchBar->getRedirectUrl());
+        }
+
         $query->filter($searchBar->getFilter());
 
         $this->addControl($paginationControl);
