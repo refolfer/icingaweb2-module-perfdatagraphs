@@ -38,6 +38,9 @@ class PerfdatagraphsController extends CompatController
     public function indexAction(): void
     {
         $kind = $this->params->shift('type', 'all');
+        // The PDF exporter adds this transport parameter to the request. It
+        // controls response rendering and must not be parsed as a filter term.
+        $this->params->shift('format');
         foreach (self::SEARCH_PRESERVED_PARAMS as $param) {
             $this->params->shift($param);
         }
