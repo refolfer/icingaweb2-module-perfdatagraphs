@@ -35,13 +35,24 @@ class QuickActions extends BaseHtmlElement
 
     protected $baseURL;
 
+    protected bool $includeGroupedToggle;
+
+    protected bool $classicPicker;
+
     /**
      * @param Url $baseURL URL to use as base for the links. We get this from the request
      * so that we can support IcingaDB and the monitoring module.
      */
-    public function __construct(Url $baseURL)
+    public function __construct(Url $baseURL, bool $includeGroupedToggle = true, bool $classicPicker = false)
     {
         $this->baseURL = $baseURL;
+        $this->includeGroupedToggle = $includeGroupedToggle;
+        $this->classicPicker = $classicPicker;
+
+        if ($classicPicker) {
+            $this->tag = 'div';
+            $this->defaultAttributes = ['class' => 'timerangepicker-container'];
+        }
 
         $this->timeranges = $this->getDefaultTimeranges();
 
@@ -135,6 +146,11 @@ class QuickActions extends BaseHtmlElement
      */
     protected function assemble(): void
     {
+        if ($this->classicPicker) {
+            $this->assembleClassicPicker();
+            return;
+        }
+
         foreach ($this->timeranges as $timerange => $details) {
             $elem = Html::tag(
                 'a',
@@ -189,20 +205,150 @@ class QuickActions extends BaseHtmlElement
 
         $this->add(Html::tag('li', $customRange));
 
-        $this->add(Html::tag('li', [
-            'class' => 'quick-actions-group-toggle',
-        ], Html::tag('label', [
-            'for' => 'perfdatagraphs-grouped-toggle',
-        ], [
+        if ($this->includeGroupedToggle) {
+            $this->add(Html::tag('li', [
+                'class' => 'quick-actions-group-toggle',
+            ], Html::tag('label', [
+                'for' => 'perfdatagraphs-grouped-toggle',
+            ], [
+                Html::tag('input', [
+                    'type' => 'checkbox',
+                    'id' => 'perfdatagraphs-grouped-toggle',
+                    'class' => 'perfdatagraphs-grouped-toggle',
+                    'name' => self::GROUPED_VIEW_URL_PARAM,
+                    'value' => '1',
+                    'checked' => $this->isGroupedViewEnabled(),
+                ]),
+                $this->translate('Grouped'),
+            ])));
+        }
+    }
+
+    protected function assembleClassicPicker(): void
+    {
+        $selectedDuration = $this->baseURL->getParam($this->rangeURLParam);
+        if ($selectedDuration === null) {
+            $selectedDuration = Config::module('perfdatagraphs')->get('perfdatagraphs', 'default_timerange', 'PT12H');
+        }
+
+        $units = [
+            'Minutes' => [5, 10, 15, 30, 45],
+            'Hours' => [1, 2, 3, 6, 12, 18],
+            'Days' => [1, 2, 3, 4, 5, 6],
+            'Weeks' => [1, 2, 3, 4],
+            'Months' => [1, 2, 3, 6, 9],
+            'Years' => [1, 2, 3]
+        ];
+        $formats = [
+            'Minutes' => ['PT%dM', 'minute', 'minutes'],
+            'Hours' => ['PT%dH', 'hour', 'hours'],
+            'Days' => ['P%dD', 'day', 'days'],
+            'Weeks' => ['P%dW', 'week', 'weeks'],
+            'Months' => ['P%dM', 'month', 'months'],
+            'Years' => ['P%dY', 'year', 'years']
+        ];
+
+        foreach ($units as $unit => $values) {
+            [$format, $singular, $plural] = $formats[$unit];
+            $options = [Html::tag('option', ['value' => ''], $this->translate($unit))];
+            foreach ($values as $value) {
+                $duration = sprintf($format, $value);
+                $labelFormat = $this->translate($value === 1 ? '%d ' . $singular : '%d ' . $plural);
+                $label = sprintf($labelFormat, $value);
+                $options[] = Html::tag('option', [
+                    'value' => $duration,
+                    'selected' => $selectedDuration === $duration ? 'selected' : null
+                ], $label);
+            }
+
+            $hidden = [];
+            foreach ($this->baseURL->getParams()->toArray(false) as $name => $value) {
+                if (in_array($name, [
+                    $this->rangeURLParam,
+                    self::RANGE_MODE_URL_PARAM,
+                    self::RANGE_FROM_URL_PARAM,
+                    self::RANGE_TO_URL_PARAM
+                ], true)) {
+                    continue;
+                }
+
+                foreach ((array) $value as $singleValue) {
+                    $hidden[] = Html::tag('input', [
+                        'type' => 'hidden',
+                        'name' => $name,
+                        'value' => $singleValue
+                    ]);
+                }
+            }
+
+            $this->add(Html::tag('form', [
+                'method' => 'get',
+                'action' => $this->baseURL->getAbsoluteUrl(),
+                'class' => 'icinga-form icinga-controls inline perfdatagraphs-range-select'
+            ], array_merge($hidden, [
+                Html::tag('select', [
+                    'name' => $this->rangeURLParam,
+                    'class' => 'autosubmit',
+                    'title' => sprintf($this->translate('Show the last … %s'), strtolower($unit))
+                ], $options)
+            ])));
+        }
+
+        $customRangeHidden = [];
+        foreach ($this->baseURL->getParams()->toArray(false) as $name => $value) {
+            if (in_array($name, [
+                $this->rangeURLParam,
+                self::RANGE_MODE_URL_PARAM,
+                self::RANGE_FROM_URL_PARAM,
+                self::RANGE_TO_URL_PARAM
+            ], true)) {
+                continue;
+            }
+
+            foreach ((array) $value as $singleValue) {
+                $customRangeHidden[] = Html::tag('input', [
+                    'type' => 'hidden',
+                    'name' => $name,
+                    'value' => $singleValue
+                ]);
+            }
+        }
+
+        $dateForm = Html::tag('form', [
+            'class' => 'quick-actions-custom-range',
+            'method' => 'GET',
+            'action' => $this->baseURL->getAbsoluteUrl(),
+        ], array_merge([
+            Html::tag('input', ['type' => 'hidden', 'name' => self::RANGE_MODE_URL_PARAM, 'value' => self::RANGE_MODE_CUSTOM]),
+            Html::tag('label', ['class' => 'sr-only', 'for' => 'perfdatagraphs-from'], $this->translate('From')),
             Html::tag('input', [
-                'type' => 'checkbox',
-                'id' => 'perfdatagraphs-grouped-toggle',
-                'class' => 'perfdatagraphs-grouped-toggle',
-                'name' => self::GROUPED_VIEW_URL_PARAM,
-                'value' => '1',
-                'checked' => $this->isGroupedViewEnabled(),
+                'id' => 'perfdatagraphs-from',
+                'name' => self::RANGE_FROM_URL_PARAM,
+                'type' => 'date',
+                'value' => $this->getDateInputValue(self::RANGE_FROM_URL_PARAM),
+                'title' => $this->translate('Start date')
             ]),
-            $this->translate('Grouped'),
-        ])));
+            Html::tag('label', ['class' => 'sr-only', 'for' => 'perfdatagraphs-to'], $this->translate('To')),
+            Html::tag('input', [
+                'id' => 'perfdatagraphs-to',
+                'name' => self::RANGE_TO_URL_PARAM,
+                'type' => 'date',
+                'value' => $this->getDateInputValue(self::RANGE_TO_URL_PARAM),
+                'title' => $this->translate('End date')
+            ]),
+            Html::tag('button', ['type' => 'submit', 'class' => 'action-link'], [
+                new Icon('calendar'),
+                $this->translate('Update')
+            ])
+        ], $customRangeHidden));
+
+        $this->add(Html::tag('div', ['class' => 'flyover flyover-arrow-top perfdatagraphs-custom-range'], [
+            Html::tag('a', [
+                'href' => '#',
+                'class' => 'button-link flyover-toggle',
+                'title' => $this->translate('Specify custom time range')
+            ], new Icon('cog')),
+            Html::tag('div', ['class' => 'flyover-content'], $dateForm)
+        ]));
     }
 }

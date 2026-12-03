@@ -2,12 +2,17 @@
 
 namespace Icinga\Module\Perfdatagraphs\Controllers;
 
+use GuzzleHttp\Psr7\ServerRequest;
 use Icinga\Module\Perfdatagraphs\Common\PerfdataChart;
 use Icinga\Module\Perfdatagraphs\Icingadb\IcingaObjectHelper as IcingadbObjectHelper;
 use Icinga\Module\Monitoring\Backend\MonitoringBackend;
 use Icinga\Module\Icingadb\Model\Host as IcingadbHost;
 use Icinga\Module\Icingadb\Model\Service as IcingadbService;
+use Icinga\Module\Icingadb\Common\SearchControls;
+use Icinga\Module\Icingadb\Web\Control\SearchBar\ObjectSuggestions;
+use Icinga\Module\Perfdatagraphs\Widget\QuickActions;
 use Icinga\Web\Widget\FilterEditor;
+use Icinga\Web\Url;
 use ipl\Html\Html;
 use ipl\Html\HtmlString;
 use ipl\Web\Compat\CompatController;
@@ -17,6 +22,7 @@ use ipl\Stdlib\Filter;
 class PerfdatagraphsController extends CompatController
 {
     use PerfdataChart;
+    use SearchControls;
 
     protected bool $disableDefaultAutoRefresh = true;
 
@@ -29,20 +35,33 @@ class PerfdatagraphsController extends CompatController
         $this->tabs->add('Hosts', ['url' => 'perfdatagraphs/perfdatagraphs?type=host']);
         $this->tabs->add('Services', ['url' => 'perfdatagraphs/perfdatagraphs?type=service']);
         $this->tabs->activate($kind === 'host' ? 'Hosts' : ($kind === 'service' ? 'Services' : 'Hosts'));
+        $backendType = $this->getMonitoringBackendType();
+        if ($backendType === 'icingadb') {
+            $this->renderIcingadbObjects($kind);
+            return;
+        }
+
         $content = Html::tag('div', ['class' => 'perfdatagraphs-overview'], [
             Html::tag('h1', $this->translate($kind === 'service' ? 'Services' : 'Hosts'))
         ]);
 
-        $backendType = $this->getMonitoringBackendType();
-        if ($backendType === 'icingadb') {
-            $this->addIcingadbObjects($content, $kind);
-        } elseif ($backendType === 'ido') {
+        if ($backendType === 'ido') {
             $this->addIdoObjects($content, $kind);
         } else {
             $content->add(Html::tag('p', ['class' => 'message-info'], $this->translate('No monitoring backend is available.')));
         }
 
         $this->addContent(new HtmlString($content->render()));
+    }
+
+    public function completeAction(): void
+    {
+        $suggestions = new ObjectSuggestions();
+        $suggestions->setModel(
+            $this->params->get('type') === 'service' ? IcingadbService::class : IcingadbHost::class
+        );
+        $suggestions->forRequest(ServerRequest::fromGlobals());
+        $this->getDocument()->add($suggestions);
     }
 
     private function getMonitoringBackendType(): ?string
@@ -64,38 +83,82 @@ class PerfdatagraphsController extends CompatController
         }
     }
 
-    private function addIcingadbObjects($content, string $kind): void
+    private function renderIcingadbObjects(string $kind): void
     {
         $helper = new IcingadbObjectHelper();
-        if ($kind !== 'service') {
-            $hosts = IcingadbHost::on($helper->getDb())->with(['state'])->orderBy('name');
-            $helper->applyRestrictions($hosts);
-            $this->addClassicFilter($content, $hosts, ['name' => $this->translate('Hostname')], ['name']);
-            $hostRows = [];
-            foreach ($hosts as $host) {
-                $hostRows[] = $host;
-            }
-            $this->renderHostSection($content, $hostRows, false);
+        if ($kind === 'service') {
+            $query = IcingadbService::on($helper->getDb())->with(['state', 'host']);
+            $query->filter(Filter::like('state.performance_data', '*'));
+            $helper->applyRestrictions($query);
+            $sortControl = $this->createSortControl($query, [
+                'service.display_name' => $this->translate('Servicename'),
+                'host.display_name' => $this->translate('Hostname')
+            ]);
+        } else {
+            $query = IcingadbHost::on($helper->getDb())->with('state');
+            $query->filter(Filter::like('state.performance_data', '*'));
+            $helper->applyRestrictions($query);
+            $sortControl = $this->createSortControl($query, [
+                'host.display_name' => $this->translate('Hostname')
+            ]);
         }
 
-        if ($kind !== 'host') {
-            $services = IcingadbService::on($helper->getDb())->with(['state', 'host'])->orderBy('host.name')->orderBy('name');
-            $helper->applyRestrictions($services);
-            $this->addClassicFilter(
-                $content,
-                $services,
-                [
-                    'host.name' => $this->translate('Hostname'),
-                    'name' => $this->translate('Service')
-                ],
-                ['host.name', 'name']
-            );
-            $serviceRows = [];
-            foreach ($services as $service) {
-                $serviceRows[] = $service;
+        $limitControl = $this->createLimitControl();
+        $paginationControl = $this->createPaginationControl($query);
+        $searchBar = $this->createSearchBar($query, [
+            $limitControl->getLimitParam(),
+            $sortControl->getSortParam(),
+            'type'
+        ]);
+        $query->filter($searchBar->getFilter());
+
+        $this->addControl($paginationControl);
+        $this->addControl($limitControl);
+        $this->addControl($sortControl);
+        $this->addControl($searchBar);
+        $this->addControl(new QuickActions(Url::fromRequest(), false, true));
+        $this->setAutorefreshInterval(30);
+
+        $grid = Html::tag('div', ['class' => 'perfdatagraphs-grid']);
+        $hasRows = false;
+        foreach ($query->execute() as $object) {
+            $hasRows = true;
+            if ($kind === 'service') {
+                $hostName = $object->host->display_name ?: $object->host->name;
+                $serviceName = $object->display_name ?: $object->name;
+                $chart = $this->createChart(
+                    $object->host->name,
+                    $object->name,
+                    $object->checkcommand_name ?? '',
+                    false,
+                    false,
+                    false
+                );
+                $heading = $hostName . ' : ' . $serviceName;
+            } else {
+                $hostName = $object->display_name ?: $object->name;
+                $chart = $this->createChart(
+                    $object->name,
+                    $object->checkcommand_name ?? '',
+                    $object->checkcommand_name ?? '',
+                    true,
+                    false,
+                    false
+                );
+                $heading = $hostName;
             }
-            $this->renderServiceSection($content, $serviceRows, false);
+
+            $grid->add(Html::tag('article', ['class' => 'perfdatagraphs-grid-item'], [
+                Html::tag('h2', $heading),
+                $chart
+            ]));
         }
+
+        if (! $hasRows) {
+            $grid->add(Html::tag('p', $this->translate('No graphs found matching the filter.')));
+        }
+
+        $this->addContent($grid);
     }
 
     private function addIdoObjects($content, string $kind): void

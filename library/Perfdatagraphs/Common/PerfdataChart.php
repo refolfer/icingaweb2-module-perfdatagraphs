@@ -122,7 +122,14 @@ trait PerfdataChart
      *
      * @return ValidHtml
      */
-    public function createChart(string $hostName, string $serviceName, string $checkCommandName, bool $isHostCheck): ValidHtml
+    public function createChart(
+        string $hostName,
+        string $serviceName,
+        string $checkCommandName,
+        bool $isHostCheck,
+        bool $showHeading = true,
+        bool $showQuickActions = true
+    ): ValidHtml
     {
         // Generic container for all elements we want to create here.
         $main = HtmlElement::create('div', ['class' => 'perfdata-charts']);
@@ -145,11 +152,11 @@ trait PerfdataChart
 
         // Where we store all elements for the charts.
         $charts = HtmlElement::create('div', [
-            'class' => 'perfdata-charts-container collapsible',
+            'class' => $showHeading ? 'perfdata-charts-container collapsible' : 'perfdata-charts-container',
             'id' => $elemID,
             // Note: We could have a configuration option to change the
             // "always collapsed" behaviour
-            'data-visible-height' => 0,
+            'data-visible-height' => $showHeading ? 0 : null,
             'data-toggle-element' => '.perfdata-charts-container-control',
         ]);
 
@@ -168,9 +175,9 @@ trait PerfdataChart
         );
 
         // Add a headline and all other elements to our element.
-        $header = Html::tag('h2', $this->translate('Performance Data Graph'));
-
-        $main->add($header);
+        if ($showHeading) {
+            $main->add(Html::tag('h2', $this->translate('Performance Data Graph')));
+        }
 
         // Load the module's configuration.
         $config = ModuleConfig::getConfigWithDefaults();
@@ -192,7 +199,9 @@ trait PerfdataChart
         // Get data from cache if it is available
         $datasets = $source->getDataFromCache($cacheKey, $cacheDurationInSeconds);
 
-        $main->add((new QuickActions(Url::fromRequest())));
+        if ($showQuickActions) {
+            $main->add(new QuickActions(Url::fromRequest()));
+        }
 
         // If not, fetch the perfdata for a given object via the hook.
         if (!$datasets) {
@@ -261,7 +270,9 @@ trait PerfdataChart
             $chartsControl->add($toggleButton);
         }
 
-        $main->add($chartsControl);
+        if ($showHeading) {
+            $main->add($chartsControl);
+        }
 
         return $main;
     }
