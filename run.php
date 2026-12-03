@@ -8,8 +8,12 @@ $this->provideHook('icingadb/HostDetailExtension');
 
 $this->provideHook('monitoring/DetailviewExtension');
 
-$this->menuSection('Monitoring')
-    ->add('Performance Graphs', [
-        'url' => 'perfdatagraphs',
+$this->menuSection('PerfGraphs')
+    ->add('Hosts', [
+        'url' => 'perfdatagraphs/perfdatagraphs?type=host',
+        'icon' => 'server'
+    ])
+    ->add('Services', [
+        'url' => 'perfdatagraphs/perfdatagraphs?type=service',
         'icon' => 'chart-area'
     ]);
