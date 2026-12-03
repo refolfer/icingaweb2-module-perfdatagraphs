@@ -286,13 +286,40 @@
                     const chart = groupedCharts[chartIdx];
                     const elem = containerElements[chartIdx];
                     if (elem === undefined) {
+                        // Grouped mode renders one chart in the first element;
+                        // hide the remaining per-metric placeholders.
+                        for (const unusedElem of containerElements.slice(chartIdx)) {
+                            unusedElem.style.display = 'none';
+                        }
                         break;
                     }
 
                     // The size can vary from chart to chart for example when
                     // there are two containers on the page.
                     let opts = {...baseOpts, ...this.getChartSize(elem.offsetWidth)};
-                    opts.axes = [this.getXProperty(axesColor), this.getYProperty(axesColor, chart.formatYFunction)];
+                    if (Array.isArray(chart.unitAxes) && chart.unitAxes.length > 0) {
+                        opts.scales = {x: opts.scales.x};
+                        const yAxes = chart.unitAxes.map((unitAxis, axisIdx) => {
+                            opts.scales[unitAxis.scale] = {
+                                range: {
+                                    min: {soft: 0, mode: 1},
+                                    max: {soft: 0, mode: 2},
+                                }
+                            };
+
+                            return {
+                                ...this.getYProperty(axesColor, unitAxis.formatYFunction),
+                                scale: unitAxis.scale,
+                                side: axisIdx % 2 === 0 ? 3 : 1,
+                                label: unitAxis.unit || undefined,
+                                grid: {stroke: axesColor, width: axisIdx === 0 ? 0.5 : 0},
+                                size: 55 + Math.floor(axisIdx / 2) * 40,
+                            };
+                        });
+                        opts.axes = [this.getXProperty(axesColor), ...yAxes];
+                    } else {
+                        opts.axes = [this.getXProperty(axesColor), this.getYProperty(axesColor, chart.formatYFunction)];
+                    }
                     opts.title = chart.title;
                     opts.title += chart.unit ? ' | ' + chart.unit : '';
 
@@ -318,9 +345,10 @@
                             label: series.label,
                             stroke: series.stroke,
                             fill: series.fill,
+                            scale: series.scale ?? 'y',
                             show: show,
                             gaps: this.timeseriesThresholdGapFunction,
-                            value: chart.formatLegendFunction,
+                            value: series.formatLegendFunction ?? chart.formatLegendFunction,
                         }, idx + 1);
 
                         // Add this to the final data for the chart
@@ -692,7 +720,21 @@
                 const dataset = entry.dataset;
                 dataset.timestamps = this.ensureArray(dataset.timestamps ?? []);
                 const unit = dataset.unit ?? '';
-                const key = unit === '' ? '__no_unit__' : unit;
+                const unitInfo = this.detectUnitType({unit: unit});
+                let key;
+                switch (unitInfo.type) {
+                case 'bytes':
+                    key = `bytes:${unitInfo.factor}:${unitInfo.base}:${unitInfo.rateSuffix}`;
+                    break;
+                case 'seconds':
+                    key = 'seconds';
+                    break;
+                case 'percentage':
+                    key = 'percentage';
+                    break;
+                default:
+                    key = unit.trim().toLowerCase() || '__no_unit__';
+                }
 
                 if (!groupedByUnit.has(key)) {
                     groupedByUnit.set(key, {
@@ -714,6 +756,10 @@
             }
 
             const groupedCharts = [];
+
+            // Entries are collected from one .perfdata-charts-container, which
+            // represents exactly one service or host card. Never combine across
+            // containers, so services on the same host remain independent.
 
             for (let group of groupedByUnit.values()) {
                 // Base format function for the y-axis
@@ -790,7 +836,52 @@
                 });
             }
 
-            return groupedCharts;
+            if (groupedCharts.length <= 1) {
+                return groupedCharts;
+            }
+
+            const timestamps = this.buildSharedTimestamps(entries);
+            const unitAxes = [];
+            const combinedSeries = [];
+            let rangeFrom = null;
+            let rangeTo = null;
+
+            for (let axisIdx = 0; axisIdx < groupedCharts.length; axisIdx++) {
+                const chart = groupedCharts[axisIdx];
+                const scale = `unit-${axisIdx}`;
+                unitAxes.push({
+                    scale: scale,
+                    unit: chart.unit,
+                    formatYFunction: chart.formatYFunction,
+                });
+
+                if (!Number.isFinite(rangeFrom) && Number.isFinite(chart.rangeFrom)) {
+                    rangeFrom = chart.rangeFrom;
+                }
+                if (!Number.isFinite(rangeTo) && Number.isFinite(chart.rangeTo)) {
+                    rangeTo = chart.rangeTo;
+                }
+
+                for (const series of chart.series) {
+                    combinedSeries.push({
+                        ...series,
+                        label: chart.unit ? `${series.label} (${chart.unit})` : series.label,
+                        scale: scale,
+                        formatLegendFunction: chart.formatLegendFunction,
+                        values: this.alignSeriesValues(timestamps, chart.timestamps, series.values),
+                    });
+                }
+            }
+
+            return [{
+                title: 'Grouped Metrics',
+                unit: '',
+                rangeFrom: rangeFrom,
+                rangeTo: rangeTo,
+                timestamps: timestamps,
+                series: combinedSeries,
+                unitAxes: unitAxes,
+            }];
         }
 
         /**

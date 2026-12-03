@@ -17,6 +17,48 @@ always collapsed and we use the min-height to show a single chart.
     min-height: 275px;
 }
 
+.perfdatagraphs-landing {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5em;
+    padding: 2em;
+}
+
+.perfdatagraphs-landing-item {
+    align-items: center;
+    display: flex;
+    gap: 1em;
+    max-width: 24em;
+    padding: .5em;
+    text-decoration: none;
+
+    &:hover,
+    &:focus {
+        text-decoration: none;
+    }
+
+    > i {
+        color: @gray;
+        font-size: 2.5em;
+        width: 1.25em;
+    }
+
+    .perfdatagraphs-landing-label {
+        display: flex;
+        flex-direction: column;
+        gap: .2em;
+    }
+
+    strong {
+        color: @text-color;
+    }
+
+    small {
+        color: @gray;
+        font-size: 1em;
+    }
+}
+
 /*
 These elements are used to retrive colors in the JavaScript part of the module
 */
@@ -266,6 +308,14 @@ for this module's chart container only.
 .perfdatagraphs-custom-range .flyover-content {
     min-width: 19em;
     padding: .5em;
+}
+
+.perfdatagraphs-overview-group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: .35em;
+    margin-left: .25em;
+    white-space: nowrap;
 }
 
 @media (max-width: 760px) {

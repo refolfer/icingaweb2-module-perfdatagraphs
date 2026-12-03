@@ -11,11 +11,12 @@ use Icinga\Module\Icingadb\Model\Service as IcingadbService;
 use Icinga\Module\Icingadb\Common\SearchControls;
 use Icinga\Module\Icingadb\Web\Control\SearchBar\ObjectSuggestions;
 use Icinga\Module\Perfdatagraphs\Widget\QuickActions;
+use Icinga\Web\Url as IcingaUrl;
 use Icinga\Web\Widget\FilterEditor;
-use Icinga\Web\Url;
 use ipl\Html\Html;
 use ipl\Html\HtmlString;
 use ipl\Web\Compat\CompatController;
+use ipl\Web\Url;
 use ipl\Stdlib\Filter;
 
 /** Browse performance graphs for monitored hosts and services. */
@@ -26,15 +27,30 @@ class PerfdatagraphsController extends CompatController
 
     protected bool $disableDefaultAutoRefresh = true;
 
+    private const SEARCH_PRESERVED_PARAMS = [
+        'perfdatagraphs.duration',
+        'perfdatagraphs.mode',
+        'perfdatagraphs.from',
+        'perfdatagraphs.to',
+        'perfdatagraphs.grouped'
+    ];
+
     public function indexAction(): void
     {
-        $kind = $this->params->get('type', 'all');
+        $kind = $this->params->shift('type', 'all');
+        foreach (self::SEARCH_PRESERVED_PARAMS as $param) {
+            $this->params->shift($param);
+        }
         if (! in_array($kind, ['all', 'host', 'service'], true)) {
             $kind = 'all';
         }
-        $this->tabs->add('Hosts', ['url' => 'perfdatagraphs/perfdatagraphs?type=host']);
-        $this->tabs->add('Services', ['url' => 'perfdatagraphs/perfdatagraphs?type=service']);
-        $this->tabs->activate($kind === 'host' ? 'Hosts' : ($kind === 'service' ? 'Services' : 'Hosts'));
+        if ($kind === 'all') {
+            $this->renderLandingPage();
+            return;
+        }
+
+        $this->tabs->add('PerfGraphs', ['url' => 'perfdatagraphs/perfdatagraphs']);
+        $this->tabs->activate('PerfGraphs');
         $backendType = $this->getMonitoringBackendType();
         if ($backendType === 'icingadb') {
             $this->renderIcingadbObjects($kind);
@@ -52,6 +68,35 @@ class PerfdatagraphsController extends CompatController
         }
 
         $this->addContent(new HtmlString($content->render()));
+    }
+
+    private function renderLandingPage(): void
+    {
+        $items = Html::tag('div', ['class' => 'perfdatagraphs-landing'], [
+            $this->createLandingLink('Hosts', 'Open hosts', IcingaUrl::fromPath(
+                'perfdatagraphs/perfdatagraphs',
+                ['type' => 'host']
+            )->getAbsoluteUrl()),
+            $this->createLandingLink('Services', 'Open services', IcingaUrl::fromPath(
+                'perfdatagraphs/perfdatagraphs',
+                ['type' => 'service']
+            )->getAbsoluteUrl())
+        ]);
+
+        $this->tabs->add('PerfGraphs', ['url' => 'perfdatagraphs/perfdatagraphs']);
+        $this->tabs->activate('PerfGraphs');
+        $this->addContent($items);
+    }
+
+    private function createLandingLink(string $label, string $description, string $url)
+    {
+        return Html::tag('a', ['class' => 'perfdatagraphs-landing-item', 'href' => $url], [
+            Html::tag('i', ['class' => 'icon-forward', 'aria-hidden' => 'true']),
+            Html::tag('span', ['class' => 'perfdatagraphs-landing-label'], [
+                Html::tag('strong', $this->translate($label)),
+                Html::tag('small', $this->translate($description))
+            ])
+        ]);
     }
 
     public function completeAction(): void
@@ -108,7 +153,8 @@ class PerfdatagraphsController extends CompatController
         $searchBar = $this->createSearchBar($query, [
             $limitControl->getLimitParam(),
             $sortControl->getSortParam(),
-            'type'
+            'type',
+            ...self::SEARCH_PRESERVED_PARAMS
         ]);
         $query->filter($searchBar->getFilter());
 
@@ -116,7 +162,7 @@ class PerfdatagraphsController extends CompatController
         $this->addControl($limitControl);
         $this->addControl($sortControl);
         $this->addControl($searchBar);
-        $this->addControl(new QuickActions(Url::fromRequest(), false, true));
+        $this->addControl(new QuickActions(Url::fromRequest(), true, true));
         $this->setAutorefreshInterval(30);
 
         $grid = Html::tag('div', ['class' => 'perfdatagraphs-grid']);

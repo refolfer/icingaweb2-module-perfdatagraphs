@@ -350,5 +350,22 @@ class QuickActions extends BaseHtmlElement
             ], new Icon('cog')),
             Html::tag('div', ['class' => 'flyover-content'], $dateForm)
         ]));
+
+        if ($this->includeGroupedToggle) {
+            $this->add(Html::tag('label', [
+                'class' => 'quick-actions-group-toggle perfdatagraphs-overview-group-toggle',
+                'for' => 'perfdatagraphs-grouped-toggle'
+            ], [
+                Html::tag('input', [
+                    'type' => 'checkbox',
+                    'id' => 'perfdatagraphs-grouped-toggle',
+                    'class' => 'perfdatagraphs-grouped-toggle',
+                    'name' => self::GROUPED_VIEW_URL_PARAM,
+                    'value' => '1',
+                    'checked' => $this->isGroupedViewEnabled()
+                ]),
+                $this->translate('Group graphs for each host or service')
+            ]));
+        }
     }
 }
